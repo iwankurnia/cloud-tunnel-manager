@@ -151,7 +151,7 @@ namespace CloudTunnelManager
             List<TunnelProfile> list = new List<TunnelProfile>();
             list.Add(Make("HMS ID staging DB", "hms-tpa-system", "asia-southeast2-a", "hms-id-db-bastion-stg", 3307));
             // 3308, not 3307, so staging and production can be open at the same time.
-            list.Add(Make("HMS ID production DB", "hms-tpa-system", "asia-southeast2-a", "hms-id-db-bastion", 3308));
+            list.Add(Make("HMS ID production DB", "hms-tpa-system", "asia-southeast2-a", "hms-id-db-bastion-prd", 3308));
             return list;
         }
 

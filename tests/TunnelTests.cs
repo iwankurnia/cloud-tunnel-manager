@@ -162,7 +162,7 @@ namespace CloudTunnelManager.Tests
             Console.WriteLine("Saved tunnels");
             List<TunnelProfile> d = KnownTunnels.Defaults();
             Check("Two starting tunnels, staging 3307 and production 3308",
-                d.Count == 2 && d[0].Instance == "hms-id-db-bastion-stg" && d[0].LocalPort == 3307 && d[1].Instance == "hms-id-db-bastion" && d[1].LocalPort == 3308);
+                d.Count == 2 && d[0].Instance == "hms-id-db-bastion-stg" && d[0].LocalPort == 3307 && d[1].Instance == "hms-id-db-bastion-prd" && d[1].LocalPort == 3308);
             Check("Starting tunnels are valid", d[0].Problem() == null && d[1].Problem() == null);
             TunnelProfile bad = Staging();
             bad.Instance = "bastion; rm -rf";
