@@ -1,0 +1,93 @@
+# Cloud Tunnel Manager
+
+A small portable app for Windows, Linux and macOS that opens SSH tunnels to
+Google Cloud bastion VMs through IAP and keeps them open. Each tunnel is the
+same as typing
+
+```
+gcloud compute ssh BASTION --zone=ZONE --tunnel-through-iap --project=PROJECT -- -N -L 3307:127.0.0.1:3306
+```
+
+but with a window: several tunnels side by side, Google sign-in, automatic
+reconnects, and plain-English reasons when something is refused.
+
+![Connected](docs/connected.png)
+
+## What it does
+
+- **Google account**: shows the accounts gcloud is signed in with, switches the
+  active one (`gcloud config set account`), signs in (`gcloud auth login`, opens
+  the browser, with a link if no browser opens) and signs out (`gcloud auth revoke`).
+- **Tunnels**: a list of saved tunnels, each with its own Connect/Disconnect
+  button. Several can be open at once (staging on 3307, production on 3308).
+  Each one is: local port → bastion VM over IAP → host:port as seen from the bastion.
+- **Keeps it open**: reconnects after a dropped link, a network change or the
+  computer waking from sleep, until you press Disconnect.
+- **Says why**: failures a retry cannot fix stop the tunnel with the reason and
+  the fix, for example IAP 4033 (needs `roles/iap.tunnelResourceAccessor`), a
+  refused SSH key (needs `roles/compute.osLogin`), a missing VM, a taken local
+  port or an expired sign-in.
+- **Copy gcloud command** puts the equivalent terminal one-liner on the
+  clipboard, with the `--` quoted on Windows (PowerShell otherwise drops it).
+- Notification-area icon, hide on connect (optional), and the tunnels close
+  with the app, even when the app is killed (Windows job object).
+
+![IAP refused](docs/iap-refused.png)
+
+## How it works
+
+`gcloud compute ssh` on Windows always runs PuTTY in its own window. Instead
+the app runs the system's OpenSSH client on every platform:
+
+1. `gcloud compute ssh BASTION --tunnel-through-iap --dry-run --quiet` once per
+   Connect. This lets gcloud make and register the SSH key (OS Login or
+   metadata) and gives the user name and the `compute.<id>` host alias.
+2. `ssh -N -T -L 127.0.0.1:LOCAL:HOST:PORT -o ProxyCommand="gcloud compute
+   start-iap-tunnel BASTION %p --listen-on-stdin …" user@compute.<id>` with
+   keep-alives, `ExitOnForwardFailure`, `BatchMode`, and its own known_hosts file.
+3. The tunnel counts as open once the local port is listening. Drops are seen
+   from ssh exiting (its keep-alives notice a dead link within a minute) and
+   from `tunnel.cloudproxy.app:443` becoming unreachable. Nothing is ever sent
+   through the tunnel to test it.
+
+## Needs on the computer
+
+- The Google Cloud CLI (`gcloud`): https://cloud.google.com/sdk/docs/install
+- An OpenSSH client: built into Windows 10/11 and macOS, standard on Linux.
+
+The app looks for both in the usual places; Advanced options can point at
+other copies.
+
+## Build
+
+Needs the .NET 10 SDK and PowerShell 7. On Windows:
+
+```
+.\build.ps1               # all five targets into dist\
+.\build.ps1 -Test         # also the tests (fakessh stands in for ssh)
+.\build.ps1 -Test -Live   # plus one real gcloud + ssh run against the staging bastion
+```
+
+| File | What |
+| --- | --- |
+| `CloudTunnelManager-win-x64.exe` | single file, settings saved beside it |
+| `CloudTunnelManager-linux-x64.tar.gz`, `-linux-arm64` | binary, `.desktop`, icon, `install.sh` |
+| `CloudTunnelManager-osx-arm64.tar.gz`, `-osx-x64` | `Cloud Tunnel Manager.app` (unsigned) |
+
+Settings: beside the `.exe` on Windows (falls back to `%APPDATA%`),
+`~/.config/CloudTunnelManager` on Linux, `~/Library/Application Support/CloudTunnelManager`
+on macOS. Host keys: `known_hosts` in the per-user data folder.
+
+The first run starts with two tunnels (HMS ID staging and production
+bastions in `hms-tpa-system`); they are defined in `src/Core/Settings.cs`
+(`KnownTunnels`) and can be edited or deleted in the app.
+
+## Layout
+
+- `src/Core`: no UI. `GcloudCli` (accounts, sign-in, dry-run), `SshTunnel`
+  (ssh arguments, error wording), `TunnelController` (one tunnel's life cycle),
+  `Settings`, `ToolLocator`, `PortInspector`, `ChildProcessJob`.
+- `src/App`: the Avalonia window.
+- `tests`: console test runner plus `FakeSsh`, a stand-in ssh that listens,
+  drops or prints IAP/ssh errors on request.
+- `tools`: icon drawing (`IconFactory.cs`) and `make-icons.ps1`.

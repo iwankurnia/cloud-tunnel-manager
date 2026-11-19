@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cloud Tunnel Manager
+Comment=Open SSH tunnels to Google Cloud bastion VMs through IAP and keep them open
+Exec=CloudTunnelManager
+Icon=cloud-tunnel-manager
+Terminal=false
+Categories=Development;Database;Network;
+Keywords=cloud;gcloud;iap;ssh;tunnel;bastion;mysql;
+StartupWMClass=CloudTunnelManager

@@ -1,0 +1,5 @@
+bin/
+obj/
+dist/
+# Never commit saved settings by accident
+*.settings.json
