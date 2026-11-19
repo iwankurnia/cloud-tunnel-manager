@@ -106,6 +106,15 @@ namespace CloudTunnelManager.Tests
             Check("ProxyCommand quotes a gcloud path with spaces",
                 proxy != null && (Platform.IsWindows ? proxy.Contains("\"C:\\Program Files\\Google Cloud SDK\\bin\\gcloud.cmd\"") : proxy.Contains("'/opt/google cloud/bin/gcloud'")), proxy);
 
+            string kh = "/home/a/.local/share/CloudTunnelManager/known_hosts";
+            Check("Leftover check: our ssh is recognised",
+                LeftoverTunnels.IsOurSsh("/usr/bin/ssh -N -T -o UserKnownHostsFile=" + kh + " -L 127.0.0.1:3307:127.0.0.1:3306 u@compute.1", kh));
+            Check("Leftover check: our ssh with a quoted path (macOS) is recognised",
+                LeftoverTunnels.IsOurSsh("/usr/bin/ssh -N -o UserKnownHostsFile=\"/Users/a/Library/Application Support/CloudTunnelManager/known_hosts\" u@h",
+                    "/Users/a/Library/Application Support/CloudTunnelManager/known_hosts"));
+            Check("Leftover check: someone else's ssh is left alone", !LeftoverTunnels.IsOurSsh("/usr/bin/ssh -N -L 3307:db:3306 me@jump", kh));
+            Check("Leftover check: a non-ssh program is left alone", !LeftoverTunnels.IsOurSsh("/usr/bin/vim UserKnownHostsFile=" + kh, kh));
+
             TunnelProfile t = Staging();
             Check("Copy command for PowerShell quotes the --",
                 SshCommand.TerminalCommand(t, true) == "gcloud compute ssh hms-id-db-bastion-stg --zone=asia-southeast2-a --tunnel-through-iap --project=hms-tpa-system '--' -N -L 3307:127.0.0.1:3306",
@@ -161,6 +170,9 @@ namespace CloudTunnelManager.Tests
             bad = Staging();
             bad.LocalPort = 0;
             Check("Port 0 is refused", bad.Problem() != null);
+            // On a fresh Linux account ~/.local/share does not exist yet; the paths must still be absolute.
+            Check("Data folder is an absolute path", Path.IsPathRooted(Platform.DataDir), Platform.DataDir);
+            Check("Settings folder is an absolute path", Path.IsPathRooted(Platform.ConfigDir), Platform.ConfigDir);
         }
 
         // ------------------------------------------------------------------

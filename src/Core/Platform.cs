@@ -36,14 +36,32 @@ namespace CloudTunnelManager
             get
             {
                 if (IsWindows && CanWriteTo(AppDir)) return AppDir;
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppFolder);
+                return Path.Combine(UserFolder(Environment.SpecialFolder.ApplicationData, ".config"), AppFolder);
             }
         }
 
         /// <summary>Per-user data the app writes itself (its own SSH known_hosts file).</summary>
         public static string DataDir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppFolder); }
+            get { return Path.Combine(UserFolder(Environment.SpecialFolder.LocalApplicationData, Path.Combine(".local", "share")), AppFolder); }
+        }
+
+        /// <summary>
+        /// On Linux .NET returns "" for ~/.config or ~/.local/share when the folder does
+        /// not exist yet (a fresh account), which would turn every path relative. Ask it
+        /// to create the folder, and fall back to the XDG default under the home folder.
+        /// </summary>
+        private static string UserFolder(Environment.SpecialFolder folder, string homeRelative)
+        {
+            string path = "";
+            try { path = Environment.GetFolderPath(folder, Environment.SpecialFolderOption.Create); } catch { }
+            if (string.IsNullOrEmpty(path))
+            {
+                string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (string.IsNullOrEmpty(home)) home = Path.GetTempPath();
+                path = Path.Combine(home, homeRelative);
+            }
+            return path;
         }
 
         public static string TempDir

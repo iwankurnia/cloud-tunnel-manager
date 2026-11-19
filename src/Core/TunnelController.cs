@@ -123,18 +123,32 @@ namespace CloudTunnelManager
 
         public void Disconnect()
         {
+            bool wasActive;
+            Process stopped;
             lock (_sync)
             {
-                bool wasActive = _desired || _state != TunnelState.Disconnected;
+                wasActive = _desired || _state != TunnelState.Disconnected;
                 _desired = false;
                 StopTimersLocked();
-                KillProcessLocked();
-                if (wasActive)
+                stopped = KillProcessLocked();
+            }
+            // Wait for ssh to be gone, outside the lock, so the local port is free when
+            // Disconnect returns (on Linux a quick reconnect would otherwise find it taken).
+            WaitGone(stopped);
+            lock (_sync)
+            {
+                if (wasActive && !_desired && _state != TunnelState.Disconnected)
                 {
                     EmitLog("Disconnected.");
                     SetState(TunnelState.Disconnected, null);
                 }
             }
+        }
+
+        private static void WaitGone(Process p)
+        {
+            if (p == null) return;
+            try { p.WaitForExit(3000); } catch { }
         }
 
         /// <summary>Restart a healthy tunnel, e.g. after the computer wakes from sleep.</summary>
@@ -186,8 +200,9 @@ namespace CloudTunnelManager
             int port = _options.Profile.LocalPort;
             if (PortInspector.IsInUse(port))
             {
-                string owner = PortInspector.DescribeOwner(port);
-                FailLocked("Local port " + port + " is already in use" + (owner != null ? " by " + owner : "") + ". Choose another port.");
+                // (Naming the owner runs ss/lsof, which must not happen under the lock;
+                // the window names it in its own port hint.)
+                FailLocked("Local port " + port + " is already in use by another program. Choose another port.");
                 return;
             }
             if (_target != null)
@@ -301,13 +316,17 @@ namespace CloudTunnelManager
             Arm(_readyTimer, ReadyPollMs);
         }
 
-        /// <summary>Stops the current process on purpose; its exit will be ignored.</summary>
-        private void KillProcessLocked()
+        /// <summary>
+        /// Stops the current process on purpose; its exit will be ignored. Only signals:
+        /// nothing here may block while the lock is held. Returns the process so a caller
+        /// can wait for it outside the lock.
+        /// </summary>
+        private Process KillProcessLocked()
         {
             _generation++;
             Process p = _process;
             _process = null;
-            if (p == null) return;
+            if (p == null) return null;
             try
             {
                 if (!p.HasExited) p.Kill(true);
@@ -316,6 +335,7 @@ namespace CloudTunnelManager
             {
                 // Already gone.
             }
+            return p;
         }
 
         private void OnLine(int gen, string line)

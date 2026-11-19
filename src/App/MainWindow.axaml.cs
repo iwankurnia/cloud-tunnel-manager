@@ -140,7 +140,14 @@ namespace CloudTunnelManager
                 }
             }
 
-            Opened += async delegate { await RefreshTools(true); };
+            Opened += async delegate
+            {
+                // Linux and macOS: a tunnel can outlive an app that was killed outright; close it first.
+                string knownHosts = KnownHostsFile();
+                List<string> leftovers = await Task.Run(() => LeftoverTunnels.Stop(knownHosts));
+                foreach (string line in leftovers) AppendLog(line);
+                await RefreshTools(true);
+            };
         }
 
         // ------------------------------------------------------------------

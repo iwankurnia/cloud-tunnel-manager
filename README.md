@@ -30,7 +30,10 @@ reconnects, and plain-English reasons when something is refused.
 - **Copy gcloud command** puts the equivalent terminal one-liner on the
   clipboard, with the `--` quoted on Windows (PowerShell otherwise drops it).
 - Notification-area icon, hide on connect (optional), and the tunnels close
-  with the app, even when the app is killed (Windows job object).
+  with the app. When the app is killed outright, Windows ends the tunnels at
+  once (job object); on Linux and macOS the next start closes any tunnel left
+  behind, recognised by the app's own known_hosts file on ssh's command line.
+- Alerts at start-up when gcloud or ssh is missing, with the way to get it.
 
 ![IAP refused](docs/iap-refused.png)
 
@@ -67,6 +70,21 @@ Needs the .NET 10 SDK and PowerShell 7. On Windows:
 .\build.ps1 -Test         # also the tests (fakessh stands in for ssh)
 .\build.ps1 -Test -Live   # plus one real gcloud + ssh run against the staging bastion
 ```
+
+Linux, in a container (Docker Desktop; the first run builds a ~550 MB image):
+
+```
+.\build.ps1 -Targets linux-x64
+.\tests\linux\run.ps1 -OutDir $env:TEMP\ctm-linux
+```
+
+The container has a virtual display, a real OpenSSH server, a fake database
+on port 3306 and a stand-in gcloud in a folder whose name has a space. The
+script runs the test suite on Linux, then drives the real window: real ssh,
+real ProxyCommand and `-L` forward, data read through the tunnel, a second
+tunnel, server-side drops and reconnects, IAP 4033, SIGTERM and `kill -9`
+(the next start closes a tunnel left behind), and the missing-programs alert.
+Screenshots and logs land in `-OutDir`.
 
 | File | What |
 | --- | --- |
