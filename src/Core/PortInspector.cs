@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -13,19 +14,52 @@ namespace CloudTunnelManager
     {
         public static bool IsInUse(int port)
         {
+            HashSet<int> listening = ListeningPorts();
+            if (listening != null) return listening.Contains(port);
+            // Not available on this system: fall back to trying to open it.
+            return !IsPortFree(port);
+        }
+
+        /// <summary>
+        /// Every TCP port something on this machine listens on, or null when that
+        /// cannot be read. On macOS .NET's GetActiveTcpListeners lists only this
+        /// process's own sockets, so ssh's forwarded port would never show; lsof
+        /// lists the user's own processes, which is where ssh runs. (netstat is no
+        /// help: started from a .NET process it shows no TCP sockets at all.)
+        /// A port held by another user's program is missed here, and ssh then
+        /// stops with "Address already in use", which reads as a taken port.
+        /// </summary>
+        private static HashSet<int> ListeningPorts()
+        {
             try
             {
+                if (Platform.IsMac) return MacListeningPorts();
+                HashSet<int> ports = new HashSet<int>();
                 foreach (IPEndPoint ep in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
                 {
-                    if (ep.Port == port) return true;
+                    ports.Add(ep.Port);
                 }
-                return false;
+                return ports;
             }
             catch
             {
-                // Not available on this system: fall back to trying to open it.
-                return !IsPortFree(port);
+                return null;
             }
+        }
+
+        private static HashSet<int> MacListeningPorts()
+        {
+            // -Fn prints one address per line, such as "n127.0.0.1:3307", "n*:5000" or "n[::1]:3307".
+            string output = Run("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fn");
+            if (output == null) return null;
+            HashSet<int> ports = new HashSet<int>();
+            foreach (string line in output.Split('\n'))
+            {
+                if (line.Length < 2 || line[0] != 'n') continue;
+                int colon = line.LastIndexOf(':');
+                if (colon >= 0 && int.TryParse(line.Substring(colon + 1).Trim(), out int port)) ports.Add(port);
+            }
+            return ports;
         }
 
         public static bool IsPortFree(int port)
@@ -53,9 +87,11 @@ namespace CloudTunnelManager
         /// <summary>First free port at or above the given one, or 0 if none was found nearby.</summary>
         public static int NextFree(int from)
         {
+            HashSet<int> listening = ListeningPorts();
             for (int port = Math.Max(1, from); port <= 65535 && port < from + 200; port++)
             {
-                if (!IsInUse(port)) return port;
+                bool inUse = listening != null ? listening.Contains(port) : !IsPortFree(port);
+                if (!inUse) return port;
             }
             return 0;
         }
