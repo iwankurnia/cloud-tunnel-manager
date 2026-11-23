@@ -75,7 +75,8 @@ import -window root "$out/6-leftover-closed.png"
 xdotool mousemove 614 248 click 1; sleep 8
 first=$(app_pid)
 app_up app5
-check "$(yes_if '[ "$(db 3307)" = "hello-from-the-database" ]')" "a second copy of the app leaves the first copy's tunnel alone"
+check "$(yes_if '[ "$(db 3307)" = "hello-from-the-database" ]')" "starting the app again leaves the first copy's tunnel alone"
+check "$(yes_if '[ "$(app_pid | wc -l)" = 1 ] && [ "$(app_pid)" = "$first" ]')" "starting the app again does not leave a second copy running"
 kill -TERM $(app_pid); sleep 3
 
 rm -rf /tmp/alert; mkdir -p /tmp/alert

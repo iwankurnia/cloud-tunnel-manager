@@ -66,15 +66,15 @@ namespace CloudTunnelManager
         public string GcloudPath { get; set; }
         public string SshPath { get; set; }
         public bool AutoReconnect { get; set; }
-        /// <summary>Tuck the window away in the notification area once a tunnel is up.</summary>
-        public bool HideOnConnect { get; set; }
+        /// <summary>The window's close button keeps the app running in the notification area.</summary>
+        public bool CloseToTray { get; set; }
         public string SelectedId { get; set; }
         public List<TunnelProfile> Tunnels { get; set; }
 
         public AppSettings()
         {
             AutoReconnect = true;
-            HideOnConnect = true;
+            CloseToTray = true;
             Tunnels = new List<TunnelProfile>();
         }
     }

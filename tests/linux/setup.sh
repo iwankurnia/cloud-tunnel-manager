@@ -15,7 +15,7 @@ socat TCP-LISTEN:3306,reuseaddr,fork SYSTEM:'echo hello-from-the-database' >/dev
 cp /work/fake-gcloud.sh "/opt/google cloud/bin/gcloud"
 chmod +x "/opt/google cloud/bin/gcloud" /work/app/CloudTunnelManager /work/tests/TunnelTests /work/tests/fakessh
 cat > "$HOME/.config/CloudTunnelManager/CloudTunnelManager.settings.json" <<'JSON'
-{"GcloudPath":"/opt/google cloud/bin/gcloud","SshPath":"","AutoReconnect":true,"HideOnConnect":false,
+{"GcloudPath":"/opt/google cloud/bin/gcloud","SshPath":"","AutoReconnect":true,"CloseToTray":false,
  "Tunnels":[{"Id":"a1","Name":"Test bastion","Project":"test-project","Zone":"asia-southeast2-a","Instance":"test-bastion","LocalPort":3307,"RemoteHost":"127.0.0.1","RemotePort":3306},
             {"Id":"a2","Name":"Second tunnel","Project":"test-project","Zone":"asia-southeast2-a","Instance":"test-bastion","LocalPort":3308,"RemoteHost":"127.0.0.1","RemotePort":3306}]}
 JSON

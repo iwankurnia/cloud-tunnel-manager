@@ -33,8 +33,13 @@ reconnects, and plain-English reasons when something is refused.
   port or an expired sign-in.
 - **Copy gcloud command** puts the equivalent terminal one-liner on the
   clipboard, with the `--` quoted on Windows (PowerShell otherwise drops it).
-- Notification-area icon, hide on connect (optional), and the tunnels close
-  with the app. When the app is killed outright, Windows ends the tunnels at
+- **Connect all** opens every saved tunnel that is not open yet (header and
+  notification-area menu); the window stays where it is once a tunnel opens.
+- Notification-area icon. Minimise goes to the taskbar; the close button keeps
+  the app running in the notification area (optional, on by default) and
+  **Exit** in its menu quits. One copy per user: opening the app again from
+  the Start menu or a shortcut brings the running copy forward. The tunnels
+  close with the app. When the app is killed outright, Windows ends the tunnels at
   once (job object); on Linux and macOS the next start closes any tunnel left
   behind, recognised by the app's own known_hosts file on ssh's command line.
 - Alerts at start-up when gcloud or ssh is missing, with the way to get it.

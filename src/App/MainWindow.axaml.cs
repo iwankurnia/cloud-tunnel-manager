@@ -60,6 +60,8 @@ namespace CloudTunnelManager
         private bool _loading;
         private bool _closing;
         private bool _confirmedClose;
+        /// <summary>Exit from the notification-area menu: really close, even with close-to-tray on.</summary>
+        private bool _exitRequested;
         private bool _advancedOpen;
         private bool _signedIn;
         /// <summary>A tunnel stopped because the active account's Google sign-in expired.</summary>
@@ -71,6 +73,7 @@ namespace CloudTunnelManager
         private DateTime _lastTick = DateTime.UtcNow;
         private TrayIcon _tray;
         private NativeMenuItem _trayDisconnectAll;
+        private NativeMenuItem _trayConnectAll;
 
         public MainWindow()
         {
@@ -88,8 +91,9 @@ namespace CloudTunnelManager
             _settings = SettingsStore.Load();
             _loading = true;
             AutoBox.IsChecked = _settings.AutoReconnect;
-            HideBox.IsChecked = _settings.HideOnConnect;
-            if (Platform.IsMac) HideBox.Content = "Minimise this window once a tunnel is open";
+            TrayBox.IsChecked = _settings.CloseToTray;
+            if (Platform.IsMac) TrayBox.Content = "Closing the window keeps the app running in the menu bar";
+            TrayBox.IsVisible = _tray != null;
             GcloudBox.Text = _settings.GcloudPath ?? "";
             SshBox.Text = _settings.SshPath ?? "";
             KnownHostsHint.Text = "Host keys are kept in " + KnownHostsFile();
@@ -178,11 +182,14 @@ namespace CloudTunnelManager
                 NativeMenu menu = new NativeMenu();
                 NativeMenuItem open = new NativeMenuItem("Open");
                 open.Click += delegate { RestoreFromTray(); };
+                _trayConnectAll = new NativeMenuItem("Connect all");
+                _trayConnectAll.Click += async delegate { RestoreFromTray(); await ConnectAll(); };
                 _trayDisconnectAll = new NativeMenuItem("Disconnect all");
                 _trayDisconnectAll.Click += delegate { DisconnectAll(); };
                 NativeMenuItem exit = new NativeMenuItem("Exit");
-                exit.Click += delegate { RestoreFromTray(); Close(); };
+                exit.Click += delegate { RestoreFromTray(); _exitRequested = true; Close(); };
                 menu.Items.Add(open);
+                menu.Items.Add(_trayConnectAll);
                 menu.Items.Add(_trayDisconnectAll);
                 menu.Items.Add(new NativeMenuItemSeparator());
                 menu.Items.Add(exit);
@@ -205,8 +212,18 @@ namespace CloudTunnelManager
         private void RestoreFromTray()
         {
             Show();
-            WindowState = WindowState.Normal;
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Activate();
+        }
+
+        /// <summary>Another start of the app asked this copy to show itself (see SingleInstance).</summary>
+        public void BringToFront()
+        {
+            if (_closing) return;
+            RestoreFromTray();
+            // Windows may refuse the foreground to a background process; a moment on top gets past that.
+            Topmost = true;
+            Topmost = false;
         }
 
         // ------------------------------------------------------------------
@@ -701,7 +718,7 @@ namespace CloudTunnelManager
                 if (signIn) await SignIn();
                 return;
             }
-            TunnelRow clash = _rows.Find(r => r != row && r.State != TunnelState.Disconnected && r.ActivePort == p.LocalPort);
+            TunnelRow clash = _rows.Find(r => r != row && (r.State != TunnelState.Disconnected || r.UserConnect) && r.ActivePort == p.LocalPort);
             if (clash != null)
             {
                 await Dialogs.Warn(this, "Local port " + p.LocalPort + " is used by the open tunnel \"" + clash.Profile.Name + "\". Choose another port.");
@@ -727,6 +744,18 @@ namespace CloudTunnelManager
             row.Failed = false;
             row.Controller.AutoReconnect = AutoBox.IsChecked == true;
             row.Controller.Connect(o);
+        }
+
+        /// <summary>Connects every tunnel that is not open yet, one after another.</summary>
+        private async Task ConnectAll()
+        {
+            foreach (TunnelRow r in _rows.ToArray())
+            {
+                if (_closing) return;
+                if (r.State != TunnelState.Disconnected || r.UserConnect) continue;
+                await Connect(r);
+                if (!_signedIn) return; // Connect already offered the sign-in; one ask is enough
+            }
         }
 
         private void DisconnectAll()
@@ -766,15 +795,7 @@ namespace CloudTunnelManager
             if (row == _selected) { ApplyEditorEnabled(); UpdatePortHint(); }
             UpdateOverall();
 
-            if (previous == TunnelState.Connecting && state == TunnelState.Connected && row.UserConnect)
-            {
-                row.UserConnect = false;
-                if (HideBox.IsChecked == true)
-                {
-                    if (_tray != null && !Platform.IsMac) Hide(); else WindowState = WindowState.Minimized;
-                }
-            }
-            if (idle) row.UserConnect = false;
+            if (state == TunnelState.Connected || idle) row.UserConnect = false;
             // Ask only when the person just pressed Connect and can see the window; otherwise the button relabel is enough.
             if (needsSignIn) _ = OnSignInNeeded(userConnect && IsVisible && WindowState != WindowState.Minimized);
         }
@@ -833,6 +854,9 @@ namespace CloudTunnelManager
             DetailText.Text = detail;
             ToolTip.SetTip(DetailText, detail);
             DisconnectAllButton.IsVisible = open + busy + failing > 0;
+            int idleRows = _rows.Count - open - busy - failing;
+            ConnectAllButton.IsVisible = _rows.Count > 1 && idleRows > 0;
+            if (_trayConnectAll != null) _trayConnectAll.IsEnabled = idleRows > 0;
 
             Title = open + busy + failing == 0 ? AppTitle : text + "  —  " + AppTitle;
             Icon = _icons[(int)overall];
@@ -906,7 +930,7 @@ namespace CloudTunnelManager
         {
             _saveTimer.Stop();
             _settings.AutoReconnect = AutoBox.IsChecked == true;
-            _settings.HideOnConnect = HideBox.IsChecked == true;
+            _settings.CloseToTray = TrayBox.IsChecked == true;
             _settings.GcloudPath = (GcloudBox.Text ?? "").Trim();
             _settings.SshPath = (SshBox.Text ?? "").Trim();
             if (!SettingsStore.Save(_settings))
@@ -970,6 +994,7 @@ namespace CloudTunnelManager
             DeleteButton.Click += async delegate { await DeleteSelected(); };
             CopyButton.Click += async delegate { await CopyCommand(); };
             DisconnectAllButton.Click += delegate { DisconnectAll(); };
+            ConnectAllButton.Click += async delegate { await ConnectAll(); };
 
             NameBox.TextChanged += delegate { OnEdited(); };
             ProjectBox.TextChanged += delegate { OnEdited(); };
@@ -986,7 +1011,7 @@ namespace CloudTunnelManager
                 foreach (TunnelRow r in _rows) r.Controller.AutoReconnect = AutoBox.IsChecked == true;
                 ScheduleSave();
             };
-            HideBox.IsCheckedChanged += delegate { if (!_loading) ScheduleSave(); };
+            TrayBox.IsCheckedChanged += delegate { if (!_loading) ScheduleSave(); };
 
             AdvancedToggle.Click += delegate
             {
@@ -1026,14 +1051,6 @@ namespace CloudTunnelManager
                 DisposeControllers();
                 if (_tray != null) { _tray.IsVisible = false; _tray.Dispose(); }
             };
-            PropertyChanged += (s, e) =>
-            {
-                // Minimising hides the window in the notification area, when there is one.
-                if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized && _tray != null && !Platform.IsMac)
-                {
-                    Hide();
-                }
-            };
         }
 
         private void OnNetworkAddressChanged(object sender, EventArgs e)
@@ -1043,6 +1060,16 @@ namespace CloudTunnelManager
 
         private async void OnClosing(object sender, WindowClosingEventArgs e)
         {
+            // The close button only hides the window when close-to-tray is on; Exit in the tray menu, log-off
+            // and shutdown still close the app.
+            if (!_exitRequested && !_confirmedClose && _tray != null && TrayBox.IsChecked == true
+                && e.CloseReason == WindowCloseReason.WindowClosing)
+            {
+                e.Cancel = true;
+                Hide();
+                return;
+            }
+            _exitRequested = false;
             int active = _rows.FindAll(r => r.State != TunnelState.Disconnected).Count;
             if (_confirmedClose || active == 0) return;
             e.Cancel = true;
