@@ -141,8 +141,14 @@ namespace CloudTunnelManager.Tests
             Check("Taken port is fatal", e != null && e.Fatal && e.Message.Contains("3307"));
             e = TunnelErrors.Classify("ERROR: (gcloud.compute.ssh) You do not currently have an active account selected.", 3307);
             Check("Not signed in is fatal", e != null && e.Fatal && e.Message.Contains("Sign in"));
+            Check("Not signed in needs a sign-in, not a sign-in again", e != null && e.NeedsSignIn && !e.Message.Contains("Sign in again"));
             e = TunnelErrors.Classify("ERROR: (gcloud.compute.ssh) There was a problem refreshing your current auth tokens: Reauthentication failed.", 3307);
             Check("Expired sign-in is fatal", e != null && e.Fatal && e.Message.Contains("Sign in"));
+            Check("Expired sign-in asks to sign in again", e != null && e.NeedsSignIn && e.Message.Contains("Sign in again"));
+            e = TunnelErrors.Classify("There was a problem refreshing your current auth tokens: Reauthentication failed. cannot prompt during non-interactive execution. Please run:", 3307);
+            Check("Non-interactive reauthentication asks to sign in again", e != null && e.Fatal && e.NeedsSignIn && e.Message.Contains("Sign in again"));
+            e = TunnelErrors.Classify("bind [127.0.0.1]:3307: Address already in use", 3307);
+            Check("Other errors do not ask for a sign-in", e != null && !e.NeedsSignIn);
             e = TunnelErrors.Classify("ERROR: (gcloud.compute.ssh) Could not fetch resource:\n - The resource 'projects/p/zones/z/instances/x' was not found", 3307);
             Check("Missing VM is fatal", e != null && e.Fatal && e.Message.Contains("cannot find that bastion"));
             CommandResult missing = new CommandResult();
@@ -322,6 +328,21 @@ namespace CloudTunnelManager.Tests
                 r.Controller.Connect(Options(port));
                 WaitForDetail(r, 5000);
                 Check("Not signed in: stops and asks to sign in", r.Controller.State == TunnelState.Disconnected && r.LastDetail != null && r.LastDetail.Contains("Sign in"), r.LastDetail);
+                Check("Not signed in: controller reports a sign-in stop", r.Controller.StoppedForSignIn);
+            }
+
+            using (Run r = new Run())
+            {
+                r.Controller.Prepare = o => Tuple.Create<SshTarget, string>(null, "ERROR: (gcloud.compute.ssh) There was a problem refreshing your current auth tokens: Reauthentication failed. cannot prompt during non-interactive execution.");
+                r.Controller.Connect(Options(port));
+                WaitForDetail(r, 5000);
+                Check("Expired sign-in: stops without retrying", r.Controller.State == TunnelState.Disconnected && r.LastDetail != null && r.LastDetail.Contains("Sign in again"), r.LastDetail);
+                Check("Expired sign-in: controller reports a sign-in stop", r.Controller.StoppedForSignIn);
+                r.Controller.Prepare = o => Tuple.Create<SshTarget, string>(null, "ERROR: (gcloud.compute.ssh) Could not fetch resource: - The resource 'projects/p/zones/z/instances/x' was not found");
+                r.LastDetail = null;
+                r.Controller.Connect(Options(port));
+                WaitForDetail(r, 5000);
+                Check("A later non-sign-in stop clears the sign-in flag", r.Controller.State == TunnelState.Disconnected && !r.Controller.StoppedForSignIn, r.LastDetail);
             }
 
             Environment.SetEnvironmentVariable("FAKESSH_MODE", "hang");

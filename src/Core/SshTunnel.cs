@@ -96,6 +96,8 @@ namespace CloudTunnelManager
         public string Message;
         /// <summary>True when retrying cannot help until someone changes something.</summary>
         public bool Fatal;
+        /// <summary>True when gcloud needs the person to sign in to Google (again) before anything else can work.</summary>
+        public bool NeedsSignIn;
     }
 
     /// <summary>Turns ssh and gcloud output into something a person can act on.</summary>
@@ -124,10 +126,11 @@ namespace CloudTunnelManager
                     + "use Forget saved host keys (Advanced) and connect again.");
             if (l.Contains("address already in use") || l.Contains("cannot listen to port") || l.Contains("could not request local forwarding"))
                 return Error(true, "Local port " + localPort + " is already in use. Choose another port.");
-            if (l.Contains("reauthentication") || l.Contains("invalid_grant") || l.Contains("refresh your current auth tokens")
-                || l.Contains("you do not currently have an active account") || l.Contains("gcloud auth login")
-                || l.Contains("credentialed accounts"))
-                return Error(true, "Your Google sign-in is missing or expired. Use Sign in, then connect again.");
+            if (l.Contains("you do not currently have an active account") || l.Contains("credentialed accounts"))
+                return SignInError("No Google account is signed in to gcloud. Use Sign in, then connect again.");
+            if (l.Contains("reauthentication") || l.Contains("invalid_grant") || l.Contains("refreshing your current auth tokens")
+                || l.Contains("refresh your current auth tokens") || l.Contains("gcloud auth login"))
+                return SignInError("Your Google sign-in has expired. Use Sign in again; the tunnel reconnects afterwards.");
             if (l.Contains("was not found") && (l.Contains("instances/") || l.Contains("instance")))
                 return Error(true, "gcloud cannot find that bastion VM. Check the project, zone and VM name. (" + Tidy(line) + ")");
             if (l.Contains("required 'compute.") || l.Contains("permission") && l.Contains("denied") && l.Contains("compute."))
@@ -168,6 +171,13 @@ namespace CloudTunnelManager
             if (l.StartsWith("(gcloud.") && l.IndexOf(") ") > 0) l = l.Substring(l.IndexOf(") ") + 2);
             l = l.Replace(": - ", ": ");
             return l.Length > 300 ? l.Substring(0, 300) + "…" : l;
+        }
+
+        private static TunnelError SignInError(string message)
+        {
+            TunnelError e = Error(true, message);
+            e.NeedsSignIn = true;
+            return e;
         }
 
         private static TunnelError Error(bool fatal, string message)

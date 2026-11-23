@@ -218,11 +218,20 @@ namespace CloudTunnelManager
         /// <summary>
         /// gcloud auth login: opens the browser and waits for the Google sign-in
         /// to finish. Lines gcloud prints (including the sign-in address, for when
-        /// no browser opens) go to onLine.
+        /// no browser opens) go to onLine. With an account, gcloud signs that
+        /// account in again (an expired sign-in) instead of adding a new one.
         /// </summary>
         public static CommandResult Login(string gcloud, CancellationToken cancel, Action<string> onLine)
         {
-            return Run(gcloud, new string[] { "auth", "login" }, 10 * 60 * 1000, cancel, onLine);
+            return Login(gcloud, null, cancel, onLine);
+        }
+
+        public static CommandResult Login(string gcloud, string account, CancellationToken cancel, Action<string> onLine)
+        {
+            string[] args = string.IsNullOrEmpty(account)
+                ? new string[] { "auth", "login" }
+                : new string[] { "auth", "login", account };
+            return Run(gcloud, args, 10 * 60 * 1000, cancel, onLine);
         }
 
         private static readonly Regex UrlPattern = new Regex(@"https://accounts\.google\.com/\S+", RegexOptions.Compiled);

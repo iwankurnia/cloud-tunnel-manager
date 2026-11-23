@@ -36,6 +36,8 @@ namespace CloudTunnelManager
             public bool UserConnect;
             /// <summary>Port and name the running tunnel was started with (edits wait until it stops).</summary>
             public int ActivePort;
+            /// <summary>Stopped because the Google sign-in expired; reconnects after Sign in again.</summary>
+            public bool NeedsSignIn;
             public Border Box;
             public Ellipse Dot;
             public TextBlock Name;
@@ -60,6 +62,9 @@ namespace CloudTunnelManager
         private bool _confirmedClose;
         private bool _advancedOpen;
         private bool _signedIn;
+        /// <summary>A tunnel stopped because the active account's Google sign-in expired.</summary>
+        private bool _signInExpired;
+        private bool _askingSignIn;
         private int _suggestedPort;
         private string _signInUrl;
         private CancellationTokenSource _login;
@@ -309,13 +314,19 @@ namespace CloudTunnelManager
             AccountBox.IsEnabled = _gcloud != null && AccountBox.ItemCount > 0 && _login == null;
             SignOutButton.IsEnabled = _signedIn && _login == null;
             SignInButton.IsEnabled = _gcloud != null;
-            if (_login == null)
-            {
-                SignInButton.Content = _signedIn ? "Add account…" : "Sign in…";
-                if (_signedIn) SignInButton.Classes.Remove("primary"); else SignInButton.Classes.Add("primary");
-            }
+            if (!_signedIn) _signInExpired = false;
+            UpdateSignInButton();
             _loading = false;
             UpdateOverall();
+        }
+
+        /// <summary>Sign in… with no account, Sign in again… once its sign-in expired, otherwise Add account….</summary>
+        private void UpdateSignInButton()
+        {
+            if (_login != null) return;
+            bool again = _signedIn && _signInExpired;
+            SignInButton.Content = again ? "Sign in again…" : _signedIn ? "Add account…" : "Sign in…";
+            if (_signedIn && !again) SignInButton.Classes.Remove("primary"); else SignInButton.Classes.Add("primary");
         }
 
         private async Task ReloadAccounts()
@@ -328,24 +339,27 @@ namespace CloudTunnelManager
             ShowAccounts(accounts);
         }
 
-        private async Task SignIn()
+        /// <summary>Runs gcloud auth login. True when the sign-in finished.</summary>
+        private async Task<bool> SignIn()
         {
             if (_login != null)
             {
                 _login.Cancel();
-                return;
+                return false;
             }
-            if (_gcloud == null) return;
+            if (_gcloud == null) return false;
+            // An expired sign-in renews the selected account; otherwise gcloud adds whichever account is chosen in the browser.
+            string again = _signedIn && _signInExpired ? AccountBox.SelectedItem as string : null;
             _login = new CancellationTokenSource();
             CancellationToken token = _login.Token;
             SignInButton.Content = "Cancel sign-in";
             SignInButton.Classes.Remove("primary");
             AccountBox.IsEnabled = false;
             SignOutButton.IsEnabled = false;
-            AppendLog("Opening the Google sign-in page in your browser (gcloud auth login)…");
+            AppendLog("Opening the Google sign-in page in your browser (gcloud auth login" + (again != null ? " " + again : "") + ")…");
 
             string gcloud = _gcloud;
-            CommandResult result = await Task.Run(() => GcloudCli.Login(gcloud, token, line =>
+            CommandResult result = await Task.Run(() => GcloudCli.Login(gcloud, again, token, line =>
             {
                 Dispatcher.UIThread.Post(() =>
                 {
@@ -366,11 +380,51 @@ namespace CloudTunnelManager
             _login = null;
             _signInUrl = null;
             SignInLink.IsVisible = false;
-            if (_closing) return;
-            if (result.Ok) AppendLog("Signed in.");
+            if (_closing) return false;
+            if (result.Ok)
+            {
+                AppendLog("Signed in.");
+                _signInExpired = false;
+            }
             else if (result.Cancelled) AppendLog("Sign-in cancelled.");
             else AppendLog("Sign-in did not finish: " + result.Reason());
             await ReloadAccounts();
+            if (result.Ok) await ReconnectAfterSignIn();
+            return result.Ok;
+        }
+
+        /// <summary>Tunnels that stopped for an expired sign-in connect again once the person has signed in.</summary>
+        private async Task ReconnectAfterSignIn()
+        {
+            foreach (TunnelRow r in _rows.ToArray())
+            {
+                if (!r.NeedsSignIn || r.State != TunnelState.Disconnected) continue;
+                r.NeedsSignIn = false;
+                AppendLog("[" + r.Profile.Name + "] Connecting again after sign-in.");
+                await Connect(r);
+            }
+        }
+
+        /// <summary>A tunnel stopped because the Google sign-in expired: offer to sign in again straight away.</summary>
+        private async Task OnSignInNeeded(bool ask)
+        {
+            if (!_signedIn) return; // no account at all: the button already says Sign in…
+            _signInExpired = true;
+            UpdateSignInButton();
+            if (!ask || _askingSignIn || _login != null) return;
+            string account = AccountBox.SelectedItem as string;
+            _askingSignIn = true;
+            try
+            {
+                bool yes = await Dialogs.Ask(this, "Your Google sign-in" + (account != null ? " for " + account : "") + " has expired.\n\n"
+                    + "Sign in again now? Google's sign-in page opens in your browser, and the tunnel connects again afterwards.",
+                    "Sign in again…", "Not now");
+                if (yes && !_closing) await SignIn();
+            }
+            finally
+            {
+                _askingSignIn = false;
+            }
         }
 
         private async Task SwitchAccount()
@@ -379,6 +433,7 @@ namespace CloudTunnelManager
             if (account == null || _gcloud == null) return;
             string gcloud = _gcloud;
             CommandResult r = await Task.Run(() => GcloudCli.SetAccount(gcloud, account));
+            if (r.Ok) _signInExpired = false; // the expiry belonged to the previous account
             AppendLog(r.Ok ? "gcloud now uses " + account + ". Tunnels opened from now on sign in as this account." : "Could not switch account: " + r.Reason());
             await ReloadAccounts();
         }
@@ -393,6 +448,7 @@ namespace CloudTunnelManager
             if (!yes) return;
             string gcloud = _gcloud;
             CommandResult r = await Task.Run(() => GcloudCli.Revoke(gcloud, account));
+            if (r.Ok) _signInExpired = false;
             AppendLog(r.Ok ? "Signed out " + account + "." : "Could not sign out: " + r.Reason());
             await ReloadAccounts();
         }
@@ -406,7 +462,11 @@ namespace CloudTunnelManager
             TunnelRow row = new TunnelRow();
             row.Profile = profile;
             row.Controller = new TunnelController();
-            row.Controller.StateChanged += (state, detail) => Dispatcher.UIThread.Post(() => OnRowState(row, state, detail));
+            row.Controller.StateChanged += (state, detail) =>
+            {
+                bool needsSignIn = state == TunnelState.Disconnected && row.Controller.StoppedForSignIn;
+                Dispatcher.UIThread.Post(() => OnRowState(row, state, detail, needsSignIn));
+            };
             row.Controller.Log += line => Dispatcher.UIThread.Post(() => AppendLog("[" + row.Profile.Name + "] " + line));
 
             row.Dot = new Ellipse { Width = 12, Height = 12, Fill = Brush("OffBrush"), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 5, 12, 0) };
@@ -674,10 +734,13 @@ namespace CloudTunnelManager
             foreach (TunnelRow r in _rows) r.Controller.Disconnect();
         }
 
-        private void OnRowState(TunnelRow row, TunnelState state, string detail)
+        private void OnRowState(TunnelRow row, TunnelState state, string detail, bool needsSignIn)
         {
             if (_closing) return;
             TunnelState previous = row.State;
+            bool userConnect = row.UserConnect;
+            if (state != TunnelState.Disconnected) row.NeedsSignIn = false;
+            else if (needsSignIn) row.NeedsSignIn = true;
             row.State = state;
             row.Detail = detail;
             row.Failed = state == TunnelState.Disconnected && !string.IsNullOrEmpty(detail);
@@ -712,6 +775,8 @@ namespace CloudTunnelManager
                 }
             }
             if (idle) row.UserConnect = false;
+            // Ask only when the person just pressed Connect and can see the window; otherwise the button relabel is enough.
+            if (needsSignIn) _ = OnSignInNeeded(userConnect && IsVisible && WindowState != WindowState.Minimized);
         }
 
         /// <summary>The status band, title, window icon and tray icon summarise all tunnels.</summary>

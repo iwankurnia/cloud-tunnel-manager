@@ -18,6 +18,10 @@ reconnects, and plain-English reasons when something is refused.
 - **Google account**: shows the accounts gcloud is signed in with, switches the
   active one (`gcloud config set account`), signs in (`gcloud auth login`, opens
   the browser, with a link if no browser opens) and signs out (`gcloud auth revoke`).
+  When Google asks for the sign-in again (a Workspace reauthentication, which
+  gcloud cannot prompt for from the app), the tunnel stops, the button becomes
+  **Sign in again…** (`gcloud auth login <account>`), and the tunnels that
+  stopped for it reconnect once you have signed in.
 - **Tunnels**: a list of saved tunnels, each with its own Connect/Disconnect
   button. Several can be open at once (staging on 3307, production on 3308).
   Each one is: local port → bastion VM over IAP → host:port as seen from the bastion.

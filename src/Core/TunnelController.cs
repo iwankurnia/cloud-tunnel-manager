@@ -75,6 +75,7 @@ namespace CloudTunnelManager
         private string _lastError;
         private TunnelError _diagnosis;
         private string _lastFailure;
+        private bool _stoppedForSignIn;
 
         public TunnelController()
         {
@@ -86,6 +87,12 @@ namespace CloudTunnelManager
         public TunnelState State
         {
             get { lock (_sync) { return _state; } }
+        }
+
+        /// <summary>True when the last stop was because gcloud needs the person to sign in to Google again.</summary>
+        public bool StoppedForSignIn
+        {
+            get { lock (_sync) { return _stoppedForSignIn; } }
         }
 
         public static Tuple<SshTarget, string> DefaultPrepare(TunnelOptions o)
@@ -117,6 +124,7 @@ namespace CloudTunnelManager
                 _probeDisabled = false;
                 _waitingForNetwork = false;
                 _lastFailure = null;
+                _stoppedForSignIn = false;
                 BeginLocked();
             }
         }
@@ -236,7 +244,7 @@ namespace CloudTunnelManager
                         TunnelError e = TunnelErrors.Classify(why, options.Profile.LocalPort);
                         if ((e != null && e.Fatal) || !AutoReconnect)
                         {
-                            FailLocked(e != null ? e.Message : why);
+                            FailLocked(e != null ? e.Message : why, e != null && e.NeedsSignIn);
                             return;
                         }
                         _lastFailure = e != null ? e.Message : why;
@@ -369,7 +377,7 @@ namespace CloudTunnelManager
                 if (_diagnosis != null && _diagnosis.Fatal)
                 {
                     EmitLog("ssh stopped (exit code " + code + ").");
-                    FailLocked(_diagnosis.Message);
+                    FailLocked(_diagnosis.Message, _diagnosis.NeedsSignIn);
                     return;
                 }
 
@@ -389,7 +397,13 @@ namespace CloudTunnelManager
 
         private void FailLocked(string why)
         {
+            FailLocked(why, false);
+        }
+
+        private void FailLocked(string why, bool needsSignIn)
+        {
             _desired = false;
+            _stoppedForSignIn = needsSignIn;
             StopTimersLocked();
             KillProcessLocked();
             EmitLog("Stopped: " + why);
