@@ -143,15 +143,15 @@ namespace CloudTunnelManager
         }
     }
 
-    /// <summary>The tunnels the app starts with on a first run; edit or delete them in the app.</summary>
+    /// <summary>What a first run starts with: examples, to be edited in the app. No real names here; this repository is public.</summary>
     public static class KnownTunnels
     {
         public static List<TunnelProfile> Defaults()
         {
             List<TunnelProfile> list = new List<TunnelProfile>();
-            list.Add(Make("HMS ID staging DB", "hms-tpa-system", "asia-southeast2-a", "hms-id-db-bastion-stg", 3307));
+            list.Add(Make("Staging DB", "example-project", "asia-southeast2-a", "bastion-staging", 3307));
             // 3308, not 3307, so staging and production can be open at the same time.
-            list.Add(Make("HMS ID production DB", "hms-tpa-system", "asia-southeast2-a", "hms-id-db-bastion-prd", 3308));
+            list.Add(Make("Production DB", "example-project", "asia-southeast2-a", "bastion-production", 3308));
             return list;
         }
 

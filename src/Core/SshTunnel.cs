@@ -26,7 +26,8 @@ namespace CloudTunnelManager
             List<string> args = new List<string>();
             args.Add("-N");                 // no remote command, only the forward
             args.Add("-T");                 // no terminal
-            args.Add("-o"); args.Add("BatchMode=yes");              // never wait for a typed answer
+            args.Add("-o"); args.Add("BatchMode=no");               // a bastion may ask for a security code (see AskPassServer)
+            args.Add("-o"); args.Add("PreferredAuthentications=publickey,keyboard-interactive");
             args.Add("-o"); args.Add("ExitOnForwardFailure=yes");   // a taken port ends ssh at once
             args.Add("-o"); args.Add("ServerAliveInterval=20");     // a dead link is noticed within a minute
             args.Add("-o"); args.Add("ServerAliveCountMax=3");
@@ -98,6 +99,8 @@ namespace CloudTunnelManager
         public bool Fatal;
         /// <summary>True when gcloud needs the person to sign in to Google (again) before anything else can work.</summary>
         public bool NeedsSignIn;
+        /// <summary>True when the bastion took the SSH key but also wants a security code (two-step verification).</summary>
+        public bool NeedsCode;
     }
 
     /// <summary>Turns ssh and gcloud output into something a person can act on.</summary>
@@ -116,6 +119,14 @@ namespace CloudTunnelManager
                     + "firewall allow 35.235.240.0/20?");
             if (l.Contains("4047") || l.Contains("4010"))
                 return Error(true, "IAP could not find the bastion VM (" + TunnelErrors.Tidy(line) + ").");
+            // The key is no longer in the list: it was accepted, and the second step is what is missing.
+            if (l.Contains("permission denied (keyboard-interactive"))
+            {
+                TunnelError code = Error(true, "This bastion needs a security code (two-step verification), and ssh could not ask for it. "
+                    + "Use OpenSSH 8.4 or newer.");
+                code.NeedsCode = true;
+                return code;
+            }
             if (l.Contains("permission denied (publickey"))
                 return Error(true, "The bastion refused your SSH key. With OS Login your account needs roles/compute.osLogin "
                     + "(and roles/iam.serviceAccountUser on the VM's service account).");

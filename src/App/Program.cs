@@ -10,6 +10,9 @@ namespace CloudTunnelManager
         [STAThread]
         public static int Main(string[] args)
         {
+            // ssh started this copy to ask for a security code: pass the question to the running app, no window.
+            if (AskPassServer.IsHelper(args)) return AskPassServer.RunHelper(args);
+
             // Opening the app again (Start menu, shortcut) brings the running copy forward instead of starting a second one.
             if (!SingleInstance.Claim())
             {

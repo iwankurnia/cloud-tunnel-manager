@@ -61,7 +61,7 @@ namespace CloudTunnelManager
     /// <summary>Who to log in as and with which key, worked out by gcloud itself.</summary>
     public sealed class SshTarget
     {
-        /// <summary>For example iwan_kurnia_example_com (OS Login) or a local user name.</summary>
+        /// <summary>For example someone_example_com (OS Login) or a local user name.</summary>
         public string User;
         /// <summary>gcloud's host alias for the VM, compute.&lt;instance id&gt;; also the known_hosts key.</summary>
         public string HostAlias;

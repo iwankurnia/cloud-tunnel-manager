@@ -2,5 +2,7 @@
   <PropertyGroup>
     <AssemblyName>CloudTunnelManager.Core</AssemblyName>
     <RootNamespace>CloudTunnelManager</RootNamespace>
+    <!-- Debug information would carry the build folder, with the user name in it. -->
+    <DebugType>none</DebugType>
   </PropertyGroup>
 </Project>

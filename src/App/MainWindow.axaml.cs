@@ -47,6 +47,8 @@ namespace CloudTunnelManager
         }
 
         private readonly List<TunnelRow> _rows = new List<TunnelRow>();
+        /// <summary>The tunnels ask for their security codes one by one.</summary>
+        private readonly CodeQueue _codes = new CodeQueue();
         private readonly WindowIcon[] _icons = new WindowIcon[4];
         private readonly DispatcherTimer _saveTimer = new DispatcherTimer();
         private readonly DispatcherTimer _portTimer = new DispatcherTimer();
@@ -479,11 +481,18 @@ namespace CloudTunnelManager
             TunnelRow row = new TunnelRow();
             row.Profile = profile;
             row.Controller = new TunnelController();
+            row.Controller.Codes = _codes;
             row.Controller.StateChanged += (state, detail) =>
             {
                 bool needsSignIn = state == TunnelState.Disconnected && row.Controller.StoppedForSignIn;
                 Dispatcher.UIThread.Post(() => OnRowState(row, state, detail, needsSignIn));
             };
+            row.Controller.CodeNeeded += prompt => Dispatcher.UIThread.Post(() =>
+            {
+                if (_closing) { prompt.Cancel(); return; }
+                bool hidden = !IsVisible || WindowState == WindowState.Minimized;
+                Dialogs.AskSecurityCode(this, row.Profile.Name, prompt, hidden, row.UserConnect, OpenUrl);
+            });
             row.Controller.Log += line => Dispatcher.UIThread.Post(() => AppendLog("[" + row.Profile.Name + "] " + line));
 
             row.Dot = new Ellipse { Width = 12, Height = 12, Fill = Brush("OffBrush"), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 5, 12, 0) };

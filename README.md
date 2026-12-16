@@ -27,6 +27,14 @@ reconnects, and plain-English reasons when something is refused.
   Each one is: local port → bastion VM over IAP → host:port as seen from the bastion.
 - **Keeps it open**: reconnects after a dropped link, a network change or the
   computer waking from sleep, until you press Disconnect.
+- **Security codes**: when a bastion has two-step verification on
+  (`enable-oslogin-2fa`), the app notices that it wants a security code after the
+  SSH key, and asks for it in a window: which method, the code (with a link to
+  the page that gives it, such as g.co/sc), or a phone prompt to approve. The
+  code goes straight to ssh and is never saved or logged. Every new connection
+  needs a new code, so after a drop the app asks once more; with no answer within
+  two minutes, or a wrong code, the tunnel stops instead of retrying. Several
+  tunnels that need a code (Connect all) ask one by one; the others open meanwhile.
 - **Says why**: failures a retry cannot fix stop the tunnel with the reason and
   the fix, for example IAP 4033 (needs `roles/iap.tunnelResourceAccessor`), a
   refused SSH key (needs `roles/compute.osLogin`), a missing VM, a taken local
@@ -44,6 +52,8 @@ reconnects, and plain-English reasons when something is refused.
   behind, recognised by the app's own known_hosts file on ssh's command line.
 - Alerts at start-up when gcloud or ssh is missing, with the way to get it.
 
+![Security code](docs/security-code.png)
+
 ![IAP refused](docs/iap-refused.png)
 
 ## How it works
@@ -56,7 +66,10 @@ the app runs the system's OpenSSH client on every platform:
    metadata) and gives the user name and the `compute.<id>` host alias.
 2. `ssh -N -T -L 127.0.0.1:LOCAL:HOST:PORT -o ProxyCommand="gcloud compute
    start-iap-tunnel BASTION %p --listen-on-stdin …" user@compute.<id>` with
-   keep-alives, `ExitOnForwardFailure`, `BatchMode`, and its own known_hosts file.
+   keep-alives, `ExitOnForwardFailure`, and its own known_hosts file. ssh asks for
+   a security code through `SSH_ASKPASS` (OpenSSH 8.4 or newer): it starts the app
+   again as a windowless helper, which passes the question to the running app over
+   a named pipe.
 3. The tunnel counts as open once the local port is listening. Drops are seen
    from ssh exiting (its keep-alives notice a dead link within a minute) and
    from `tunnel.cloudproxy.app:443` becoming unreachable. Nothing is ever sent
@@ -77,8 +90,11 @@ Needs the .NET 10 SDK and PowerShell 7. On Windows:
 ```
 .\build.ps1               # all five targets into dist\
 .\build.ps1 -Test         # also the tests (fakessh stands in for ssh)
-.\build.ps1 -Test -Live   # plus one real gcloud + ssh run against the staging bastion
+.\build.ps1 -Test -Live   # plus one real gcloud + ssh run (see below)
 ```
+
+`-Live` connects to the bastion named in the environment variables
+`CTM_LIVE_PROJECT`, `CTM_LIVE_ZONE` and `CTM_LIVE_INSTANCE`.
 
 Linux, in a container (Docker Desktop; the first run builds a ~550 MB image):
 
@@ -105,15 +121,16 @@ Settings: beside the `.exe` on Windows (falls back to `%APPDATA%`),
 `~/.config/CloudTunnelManager` on Linux, `~/Library/Application Support/CloudTunnelManager`
 on macOS. Host keys: `known_hosts` in the per-user data folder.
 
-The first run starts with two tunnels (HMS ID staging and production
-bastions in `hms-tpa-system`); they are defined in `src/Core/Settings.cs`
-(`KnownTunnels`) and can be edited or deleted in the app.
+The first run starts with two example tunnels, staging and production; they are
+defined in `src/Core/Settings.cs` (`KnownTunnels`) and can be edited or deleted
+in the app.
 
 ## Layout
 
 - `src/Core`: no UI. `GcloudCli` (accounts, sign-in, dry-run), `SshTunnel`
-  (ssh arguments, error wording), `TunnelController` (one tunnel's life cycle),
-  `Settings`, `ToolLocator`, `PortInspector`, `ChildProcessJob`.
+  (ssh arguments, error wording), `AskPass` and
+  `CodeQueue` (security codes, one at a time), `TunnelController` (one tunnel's
+  life cycle), `Settings`, `ToolLocator`, `PortInspector`, `ChildProcessJob`.
 - `src/App`: the Avalonia window.
 - `tests`: console test runner plus `FakeSsh`, a stand-in ssh that listens,
   drops or prints IAP/ssh errors on request.

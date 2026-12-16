@@ -36,6 +36,12 @@ namespace CloudTunnelManager
         /// <summary>Raised on a background thread. Handlers must not block.</summary>
         public event Action<string> Log;
 
+        /// <summary>
+        /// The bastion wants a security code (two-step verification). Raised on a background
+        /// thread; handlers must not block, and answer later with Answer or Cancel.
+        /// </summary>
+        public event Action<SecurityPrompt> CodeNeeded;
+
         // Tunables. Public so the tests can shorten them.
         public bool AutoReconnect = true;
         public string ProbeHost = "tunnel.cloudproxy.app";
@@ -47,6 +53,12 @@ namespace CloudTunnelManager
         public int WaitForNetworkMs = 5000;
         public int ReadyPollMs = 400;
         public int ReadyTimeoutMs = 90000;
+        /// <summary>For all questions of one sign-in together. sshd hangs up after 120 s (LoginGraceTime), and ssh does not notice while it asks.</summary>
+        public int CodeTimeoutMs = 110000;
+        /// <summary>The program ssh starts to ask a question: this one (see AskPassServer).</summary>
+        public string AskPassProgram = Environment.ProcessPath;
+        /// <summary>Shared between tunnels, so that only one asks for a security code at a time.</summary>
+        public CodeQueue Codes = new CodeQueue();
         public int[] BackoffMs = new int[] { 2000, 5000, 10000, 20000, 30000 };
 
         /// <summary>Works out the SSH user and key; gcloud by default, replaced in the tests.</summary>
@@ -76,6 +88,14 @@ namespace CloudTunnelManager
         private TunnelError _diagnosis;
         private string _lastFailure;
         private bool _stoppedForSignIn;
+        private AskPassServer _askPass;
+        private SecurityPrompt _prompt;
+        private bool _codeAsked;
+        private bool _codeGiven;
+        private DateTime _codeDeadline;
+        /// <summary>This bastion asked for a code before, so a new sign-in waits for its turn before it starts.</summary>
+        private bool _codeExpected;
+        private bool _waitingForTurn;
 
         public TunnelController()
         {
@@ -115,6 +135,7 @@ namespace CloudTunnelManager
             lock (_sync)
             {
                 if (_disposed || _desired) return;
+                if (_options == null || _options.Profile.Instance != options.Profile.Instance) _codeExpected = false;
                 _options = options;
                 _target = null;
                 _desired = true;
@@ -139,6 +160,7 @@ namespace CloudTunnelManager
                 _desired = false;
                 StopTimersLocked();
                 stopped = KillProcessLocked();
+                LeaveQueueLocked();
             }
             // Wait for ssh to be gone, outside the lock, so the local port is free when
             // Disconnect returns (on Linux a quick reconnect would otherwise find it taken).
@@ -265,10 +287,17 @@ namespace CloudTunnelManager
 
         private void StartProcessLocked()
         {
+            if (_codeExpected && !Codes.TryEnter(this, OnTurn))
+            {
+                WaitForTurnLocked();
+                return;
+            }
             _generation++;
             int gen = _generation;
             _lastError = null;
             _diagnosis = null;
+            _codeAsked = false;
+            _codeGiven = false;
 
             try { Directory.CreateDirectory(Path.GetDirectoryName(_options.KnownHostsFile)); } catch { }
 
@@ -285,6 +314,8 @@ namespace CloudTunnelManager
             psi.StandardErrorEncoding = Encoding.UTF8;
             psi.Environment["PATH"] = ToolLocator.ChildPath(_options.GcloudPath);
             psi.Environment["CLOUDSDK_CORE_DISABLE_COLOR"] = "true";
+            _askPass = new AskPassServer(text => OnQuestion(gen, text));
+            _askPass.Configure(psi, AskPassProgram);
 
             Process p = new Process();
             p.StartInfo = psi;
@@ -332,6 +363,7 @@ namespace CloudTunnelManager
         private Process KillProcessLocked()
         {
             _generation++;
+            EndQuestionsLocked();
             Process p = _process;
             _process = null;
             if (p == null) return null;
@@ -344,6 +376,106 @@ namespace CloudTunnelManager
                 // Already gone.
             }
             return p;
+        }
+
+        private void WaitForTurnLocked()
+        {
+            _waitingForTurn = true;
+            EmitLog("Waiting: another tunnel is asking for its security code first.");
+            SetState(_attempt == 0 ? TunnelState.Connecting : TunnelState.Reconnecting, "Waiting for its turn to ask for a security code…");
+        }
+
+        /// <summary>The tunnel before this one is done asking: start the sign-in afresh, with the bastion's full two minutes.</summary>
+        private void OnTurn()
+        {
+            lock (_sync)
+            {
+                if (!_desired || !_waitingForTurn)
+                {
+                    Codes.Leave(this);
+                    return;
+                }
+                _waitingForTurn = false;
+                BeginLocked();
+            }
+        }
+
+        private void LeaveQueueLocked()
+        {
+            _waitingForTurn = false;
+            Codes.Leave(this);
+        }
+
+        /// <summary>No more questions for this ssh run; one still on screen is withdrawn.</summary>
+        private void EndQuestionsLocked()
+        {
+            if (_askPass != null) _askPass.Dispose();
+            _askPass = null;
+            SecurityPrompt open = _prompt;
+            _prompt = null;
+            if (open != null) open.Withdraw();
+        }
+
+        /// <summary>
+        /// ssh asks something. Blocks (on the pipe's own thread) until the person has
+        /// answered; null when there is no answer. The answer itself is never logged.
+        /// </summary>
+        private string OnQuestion(int gen, string text)
+        {
+            SecurityPrompt prompt = SecurityPrompt.Parse(text);
+            Action<SecurityPrompt> handler = CodeNeeded;
+            int timeLeft;
+            lock (_sync)
+            {
+                if (!_desired || gen != _generation) return null;
+                if (prompt.Kind == PromptKind.Passphrase)
+                {
+                    FailLocked("The SSH key " + _target.KeyFile + " has a passphrase, which this app cannot enter. "
+                        + "Remove it (ssh-keygen -p), or add the key to your SSH agent.");
+                    return null;
+                }
+                _codeExpected = true;
+                if (!Codes.TryEnter(this, OnTurn))
+                {
+                    Arm(_readyTimer, Timeout.Infinite);
+                    KillProcessLocked();
+                    WaitForTurnLocked();
+                    return null;
+                }
+                if (!_codeAsked) _codeDeadline = DateTime.UtcNow.AddMilliseconds(CodeTimeoutMs);
+                _codeAsked = true;
+                prompt.Again = _codeGiven;
+                _prompt = prompt;
+                Arm(_readyTimer, Timeout.Infinite); // waiting for a person is not a tunnel that fails to open
+                EmitLog((prompt.Again ? "The bastion asks again: " : "The bastion asks for a security code: ") + prompt.Text.Split('\n')[0].Trim());
+                SetState(_state, "Waiting for your security code…");
+                timeLeft = (int)(_codeDeadline - DateTime.UtcNow).TotalMilliseconds;
+            }
+
+            if (handler == null) prompt.Cancel();
+            else { try { handler(prompt); } catch { prompt.Cancel(); } }
+
+            bool timedOut;
+            string answer = prompt.Wait(timeLeft, out timedOut);
+
+            lock (_sync)
+            {
+                if (_prompt == prompt) _prompt = null;
+                if (!_desired || gen != _generation) return null; // disconnected meanwhile
+                if (answer == null)
+                {
+                    // Trying again by itself would only send one more question (or phone prompt) to nobody.
+                    FailLocked(timedOut
+                        ? "This bastion needs a security code, and none was given in time. Connect again when you have it to hand."
+                        : "This bastion needs a security code to sign in. Connect again when you have it to hand.");
+                    return null;
+                }
+                if (prompt.Kind != PromptKind.Choice) _codeGiven = true;
+                SetState(_state, prompt.Kind == PromptKind.Choice ? "Asking the bastion for a security code…" : "Checking your security code…");
+                _startedAt = DateTime.UtcNow;
+                Arm(_readyTimer, ReadyPollMs);
+                return answer;
+            }
         }
 
         private void OnLine(int gen, string line)
@@ -372,12 +504,20 @@ namespace CloudTunnelManager
             {
                 if (gen != _generation) return; // stopped on purpose
                 _process = null;
+                EndQuestionsLocked();
                 if (!_desired) return;
 
                 if (_diagnosis != null && _diagnosis.Fatal)
                 {
                     EmitLog("ssh stopped (exit code " + code + ").");
-                    FailLocked(_diagnosis.Message, _diagnosis.NeedsSignIn);
+                    FailLocked(_diagnosis.NeedsCode && _codeAsked
+                        ? "The bastion did not accept the security code. Connect again and use a new code."
+                        : _diagnosis.Message, _diagnosis.NeedsSignIn);
+                    return;
+                }
+                if (_codeAsked)
+                {
+                    FailLocked("The bastion ended the sign-in before the tunnel was open. Connect again and use a new security code.");
                     return;
                 }
 
@@ -406,6 +546,7 @@ namespace CloudTunnelManager
             _stoppedForSignIn = needsSignIn;
             StopTimersLocked();
             KillProcessLocked();
+            LeaveQueueLocked();
             EmitLog("Stopped: " + why);
             SetState(TunnelState.Disconnected, why);
         }
@@ -418,6 +559,8 @@ namespace CloudTunnelManager
             _probeFailures = 0;
             _waitingForNetwork = false;
             _lastFailure = null;
+            _codeAsked = false; // a later drop is an ordinary one and may reconnect
+            LeaveQueueLocked();
             Arm(_readyTimer, Timeout.Infinite);
             EmitLog(wasReconnect ? "Reconnected." : "Tunnel open on 127.0.0.1:" + _options.Profile.LocalPort + ".");
             SetState(TunnelState.Connected, null);
@@ -428,6 +571,7 @@ namespace CloudTunnelManager
         {
             Arm(_probeTimer, Timeout.Infinite);
             Arm(_readyTimer, Timeout.Infinite);
+            LeaveQueueLocked();
             int delay = BackoffMs[Math.Min(_attempt, BackoffMs.Length - 1)];
             _attempt++;
             string wait = delay >= 1000 ? (delay / 1000) + " s" : delay + " ms";
@@ -472,7 +616,7 @@ namespace CloudTunnelManager
                     EmitLog(why);
                     KillProcessLocked();
                     _lastFailure = why;
-                    if (AutoReconnect) ScheduleRetryLocked(why); else FailLocked(why);
+                    if (AutoReconnect && !_codeAsked) ScheduleRetryLocked(why); else FailLocked(why);
                     return;
                 }
                 Arm(_readyTimer, ReadyPollMs);

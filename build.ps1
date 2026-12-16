@@ -4,7 +4,7 @@
 #   .\build.ps1                       # all targets
 #   .\build.ps1 -Targets linux-x64    # one target
 #   .\build.ps1 -Test                 # also runs the tests on this machine
-#   .\build.ps1 -Test -Live           # tests plus one real run against the staging bastion
+#   .\build.ps1 -Test -Live           # tests plus one real run against the bastion in CTM_LIVE_PROJECT, _ZONE and _INSTANCE
 #
 # Each package carries its own .NET runtime. The target machine needs only the
 # Google Cloud CLI (gcloud) and an OpenSSH client, which the app looks for.
