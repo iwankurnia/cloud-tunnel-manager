@@ -10,6 +10,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Ellipse = Avalonia.Controls.Shapes.Ellipse;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -151,13 +152,17 @@ namespace CloudTunnelManager
                 }
             }
 
+            bool firstTime = true;
             Opened += async delegate
             {
+                // Opened comes again each time the hidden window is shown; the missing-programs alert is for the start only.
+                bool atStart = firstTime;
+                firstTime = false;
                 // Linux and macOS: a tunnel can outlive an app that was killed outright; close it first.
                 string knownHosts = KnownHostsFile();
                 List<string> leftovers = await Task.Run(() => LeftoverTunnels.Stop(knownHosts));
                 foreach (string line in leftovers) AppendLog(line);
-                await RefreshTools(true);
+                await RefreshTools(atStart);
             };
         }
 
@@ -213,9 +218,21 @@ namespace CloudTunnelManager
 
         private void RestoreFromTray()
         {
+            // Wayland lets no app raise its own window, but a newly opened one comes to the front: close and
+            // open it. Not with a question on screen, which would vanish with the window.
+            if (Program.OnWayland && IsVisible && !IsActive && OwnedWindows.Count == 0) Hide();
             Show();
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Activate();
+        }
+
+        /// <summary>
+        /// The person may not be looking at the window: hidden, minimised or, on Wayland, which does not say
+        /// that a window is minimised or covered, not the active one.
+        /// </summary>
+        private bool OutOfSight
+        {
+            get { return !IsVisible || WindowState == WindowState.Minimized || (Program.OnWayland && !IsActive); }
         }
 
         /// <summary>Another start of the app asked this copy to show itself (see SingleInstance).</summary>
@@ -253,8 +270,8 @@ namespace CloudTunnelManager
             if (_closing) return;
             _gcloud = gcloud;
             _ssh = ssh;
-            if (GcloudBox.Text == "") GcloudBox.Watermark = gcloud ?? "not found";
-            if (SshBox.Text == "") SshBox.Watermark = ssh ?? "not found";
+            if (GcloudBox.Text == "") GcloudBox.PlaceholderText = gcloud ?? "not found";
+            if (SshBox.Text == "") SshBox.PlaceholderText = ssh ?? "not found";
 
             List<string> parts = new List<string>();
             parts.Add(gcloud == null ? "gcloud not found" : "gcloud " + (version ?? "found"));
@@ -490,8 +507,7 @@ namespace CloudTunnelManager
             row.Controller.CodeNeeded += prompt => Dispatcher.UIThread.Post(() =>
             {
                 if (_closing) { prompt.Cancel(); return; }
-                bool hidden = !IsVisible || WindowState == WindowState.Minimized;
-                Dialogs.AskSecurityCode(this, row.Profile.Name, prompt, hidden, row.UserConnect, OpenUrl);
+                Dialogs.AskSecurityCode(this, row.Profile.Name, prompt, OutOfSight, row.UserConnect, OpenUrl);
             });
             row.Controller.Log += line => Dispatcher.UIThread.Post(() => AppendLog("[" + row.Profile.Name + "] " + line));
 
@@ -806,7 +822,7 @@ namespace CloudTunnelManager
 
             if (state == TunnelState.Connected || idle) row.UserConnect = false;
             // Ask only when the person just pressed Connect and can see the window; otherwise the button relabel is enough.
-            if (needsSignIn) _ = OnSignInNeeded(userConnect && IsVisible && WindowState != WindowState.Minimized);
+            if (needsSignIn) _ = OnSignInNeeded(userConnect && !OutOfSight);
         }
 
         /// <summary>The status band, title, window icon and tray icon summarise all tunnels.</summary>

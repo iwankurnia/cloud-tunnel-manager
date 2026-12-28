@@ -61,13 +61,13 @@
           <TextBox x:Name="NameBox" Grid.Row="0" Grid.Column="1" Margin="0,4" />
 
           <TextBlock Grid.Row="1" Grid.Column="0" Classes="field" Text="Project" />
-          <TextBox x:Name="ProjectBox" Grid.Row="1" Grid.Column="1" Margin="0,4" Watermark="google-cloud-project-id" />
+          <TextBox x:Name="ProjectBox" Grid.Row="1" Grid.Column="1" Margin="0,4" PlaceholderText="google-cloud-project-id" />
 
           <TextBlock Grid.Row="2" Grid.Column="0" Classes="field" Text="Zone" />
-          <TextBox x:Name="ZoneBox" Grid.Row="2" Grid.Column="1" Margin="0,4" Watermark="asia-southeast2-a" />
+          <TextBox x:Name="ZoneBox" Grid.Row="2" Grid.Column="1" Margin="0,4" PlaceholderText="asia-southeast2-a" />
 
           <TextBlock Grid.Row="3" Grid.Column="0" Classes="field" Text="Bastion VM" />
-          <TextBox x:Name="InstanceBox" Grid.Row="3" Grid.Column="1" Margin="0,4" Watermark="the VM reached through IAP"
+          <TextBox x:Name="InstanceBox" Grid.Row="3" Grid.Column="1" Margin="0,4" PlaceholderText="the VM reached through IAP"
                    ToolTip.Tip="The Compute Engine VM that gcloud reaches with --tunnel-through-iap." />
 
           <TextBlock Grid.Row="4" Grid.Column="0" Classes="field" Text="Local port" />
@@ -80,7 +80,7 @@
 
           <TextBlock Grid.Row="5" Grid.Column="0" Classes="field" Text="Forward to" />
           <Grid Grid.Row="5" Grid.Column="1" Margin="0,4" ColumnDefinitions="*,Auto,Auto">
-            <TextBox x:Name="RemoteHostBox" Grid.Column="0" Watermark="127.0.0.1"
+            <TextBox x:Name="RemoteHostBox" Grid.Column="0" PlaceholderText="127.0.0.1"
                      ToolTip.Tip="Host and port as seen from the bastion. 127.0.0.1 is the bastion itself (for example a Cloud SQL Auth Proxy running there)." />
             <TextBlock Grid.Column="1" Text=":" VerticalAlignment="Center" Margin="8,0" />
             <NumericUpDown x:Name="RemotePortBox" Grid.Column="2" Width="150" Minimum="1" Maximum="65535" Value="3306"

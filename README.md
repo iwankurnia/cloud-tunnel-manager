@@ -51,6 +51,9 @@ reconnects, and plain-English reasons when something is refused.
   once (job object); on Linux and macOS the next start closes any tunnel left
   behind, recognised by the app's own known_hosts file on ssh's command line.
 - Alerts at start-up when gcloud or ssh is missing, with the way to get it.
+- **Wayland and X11 on Linux**: native Wayland windows where the desktop has
+  Wayland, X11 otherwise, chosen by itself at start-up. Set `CTM_USE_X11=1` to stay
+  on X11 (through XWayland).
 
 ![Security code](docs/security-code.png)
 
@@ -74,6 +77,20 @@ the app runs the system's OpenSSH client on every platform:
    from ssh exiting (its keep-alives notice a dead link within a minute) and
    from `tunnel.cloudproxy.app:443` becoming unreachable. Nothing is ever sent
    through the tunnel to test it.
+
+### Wayland
+
+Avalonia's own Wayland backend (`Avalonia.Wayland`, 12.1 and later) draws the
+windows; `Program.cs` asks for it first and falls back to X11. Wayland lets no app
+raise its own window, keep it on top or learn that it is minimised, so there:
+
+- opening the app again, or **Open** in the notification-area menu, closes and
+  reopens a window that is not the active one, which brings it to the front. A
+  window with a question on screen is left where it is;
+- the security code window opens on its own, not attached to the main window,
+  whenever the main window is not the active one;
+- the icon and name come from the installed `cloud-tunnel-manager.desktop`, so run
+  `install.sh` to see them in the taskbar.
 
 ## Needs on the computer
 

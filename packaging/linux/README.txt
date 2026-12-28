@@ -18,10 +18,14 @@ Run it straight from this folder:
 or put it in your app menu (no root needed):
 
     ./install.sh              installs into ~/.local
-    ./install.sh --uninstall  removes it again
+    ./install.sh --to FOLDER  keeps the program in a folder of your choice
+    ./install.sh --uninstall  removes it again (add the same --to FOLDER)
 
 Settings are kept in ~/.config/CloudTunnelManager, and the bastions' SSH host
 keys in ~/.local/share/CloudTunnelManager/known_hosts.
+
+The app uses Wayland where the desktop has it, and X11 otherwise. To stay on X11,
+start it with CTM_USE_X11=1.
 
 The notification-area icon needs a tray: GNOME shows it only with the
 AppIndicator extension (Ubuntu has it on by default).

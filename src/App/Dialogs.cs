@@ -87,7 +87,7 @@ namespace CloudTunnelManager
                 }
                 else
                 {
-                    TextBox box = new TextBox { Watermark = "Security code", FontSize = 18, MinHeight = 40, VerticalContentAlignment = VerticalAlignment.Center };
+                    TextBox box = new TextBox { PlaceholderText = "Security code", FontSize = 18, MinHeight = 40, VerticalContentAlignment = VerticalAlignment.Center };
                     go.Content = "Continue";
                     go.IsEnabled = false;
                     box.TextChanged += delegate { go.IsEnabled = !string.IsNullOrWhiteSpace(box.Text); };
@@ -158,7 +158,7 @@ namespace CloudTunnelManager
                 Button button = new Button();
                 button.Content = buttons[i];
                 if (i == 0) { button.Classes.Add("primary"); button.IsDefault = true; }
-                else button.IsCancel = true;
+                else if (i == buttons.Length - 1) button.IsCancel = true; // Esc is the last button, as closing the window is
                 button.Click += delegate { result.TrySetResult(index); dialog.Close(); };
                 row.Children.Add(button);
             }
